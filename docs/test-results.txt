@@ -1,0 +1,19 @@
+PASS R1 initial idle
+PASS R2 three concurrent workers
+PASS R3 capacity; R6 queued and running cancellation
+PASS R4 500 exactly once
+PASS R5 failure isolation
+PASS R7/P6 limits and stopped submission
+PASS P9 FIFO 30
+PASS P9 8 producers: accepted=1128 rejected=472
+PASS P9 200 create/stop cycles, no live workers
+PASS P4/R8 3000 tasks, 4000 recent events, full history, frozen clock
+PASS P7 normal return during shutdown remains COMPLETED
+PASS P9 submit/shutdown race
+BENCH workers=1 seconds=12.003
+BENCH workers=2 seconds=6.002
+BENCH workers=3 seconds=4.001
+ALL CORE CHECKS PASSED
+PASS GUI default 8/8, screenshot completed.png
+PASS GUI failed/stop markers, screenshot shutdown.png
+PASS GUI reset

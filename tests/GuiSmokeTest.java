@@ -1,45 +1,6 @@
-import javax.swing.JButton;
-import javax.swing.JFrame;
-import javax.swing.SwingUtilities;
-import java.lang.reflect.Field;
-import java.util.concurrent.TimeUnit;
-
-/** Optional graphical smoke test. Requires a desktop / Xvfb. */
-public final class GuiSmokeTest {
-    private static Object get(Object target, String field) throws Exception {
-        Field f = ThreadPoolApp.class.getDeclaredField(field);
-        f.setAccessible(true);
-        return f.get(target);
-    }
-    private static void invoke(Runnable action) throws Exception {
-        SwingUtilities.invokeAndWait(action);
-    }
-    public static void main(String[] args) throws Exception {
-        final ThreadPoolApp[] frames = new ThreadPoolApp[1];
-        invoke(() -> { frames[0] = new ThreadPoolApp(); frames[0].setVisible(true); });
-        ThreadPoolApp app = frames[0];
-        try {
-            JButton start = (JButton) get(app, "startButton");
-            JButton add = (JButton) get(app, "addButton");
-            JButton reset = (JButton) get(app, "resetButton");
-            invoke(start::doClick);
-            ThreadPool pool = (ThreadPool) get(app, "activePool");
-            if (pool == null || pool.getSnapshot().workers.size() != 3)
-                throw new AssertionError("Сан үүсгэх товч 3 ажиллагч үүсгэсэнгүй");
-            invoke(add::doClick);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < deadline && pool.getSnapshot().completed < 8)
-                Thread.sleep(25);
-            if (pool.getSnapshot().completed != 8) throw new AssertionError("UI-ээс нэмсэн 8 ажил бүрэн дууссангүй");
-            invoke(reset::doClick);
-            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(7);
-            while (System.nanoTime() < deadline && get(app, "activePool") != null)
-                Thread.sleep(25);
-            if (get(app, "activePool") != null) throw new AssertionError("Шинэчлэх үйлдэл амжилтгүй");
-            System.out.println("UI-ИЙН ТЕСТ ТЭНЦСЭН: сан үүсгэх, 8 бодит ажил, дуусах, шинэчлэх");
-        } finally {
-            invoke(app::dispose);
-            System.exit(0);
-        }
-    }
+import javax.swing.*;import java.awt.*;import javax.imageio.ImageIO;import java.io.File;
+public class GuiSmokeTest {
+ static ThreadPoolApp a;static void ui(Runnable r)throws Exception{SwingUtilities.invokeAndWait(r);}static void check(boolean b,String s){if(!b)throw new AssertionError(s);}static void until(java.util.function.BooleanSupplier b)throws Exception{long end=System.nanoTime()+15_000_000_000L;while(!b.getAsBoolean()){if(System.nanoTime()>end)throw new AssertionError("timeout");Thread.sleep(20);}}
+ static void shot(String name)throws Exception{ui(()->a.refresh());Thread.sleep(200);Rectangle[] r=new Rectangle[1];ui(()->r[0]=a.getBounds());ImageIO.write(new Robot().createScreenCapture(r[0]),"png",new File("docs/"+name));}
+ public static void main(String[] args)throws Exception{try{ui(()->{a=new ThreadPoolApp();a.setVisible(true);a.start.doClick();a.add.doClick();});until(()->a.pool.getSnapshot().completed()==8);shot("completed.png");ui(()->check(a.values[3].getText().equals("8"),"counter"));System.out.println("PASS GUI default 8/8, screenshot completed.png");ui(()->{a.mode.setSelectedIndex(2);a.batch.setValue(3);a.duration.setValue(100);a.add.doClick();});until(()->a.pool.getSnapshot().failed()==3);ui(()->{a.mode.setSelectedIndex(0);a.batch.setValue(3);a.duration.setValue(8000);a.add.doClick();});until(()->a.pool.getSnapshot().running()==3);ui(()->a.stop.doClick());until(()->a.pool.getSnapshot().terminated());shot("shutdown.png");check(a.pool.getSnapshot().cancelled()==3,"cancelled");System.out.println("PASS GUI failed/stop markers, screenshot shutdown.png");ui(()->a.reset.doClick());until(()->a.pool==null);ui(()->check(a.start.isEnabled()&&a.values[0].getText().equals("0"),"reset"));System.out.println("PASS GUI reset");}finally{if(a!=null)ui(()->a.dispose());}}
 }

@@ -1,114 +1,19 @@
-import java.util.HashSet;
-import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-
-/** Runs without JUnit or a graphical display. */
-public final class PoolTests {
-    private static int passed = 0;
-    private static void check(boolean value, String message) {
-        if (!value) throw new AssertionError(message);
-    }
-    private static void pass(String title) { passed++; System.out.println("ТЭНЦСЭН: " + title); }
-    private static void untilDone(ThreadPool p, int expected, long timeoutMs) throws Exception {
-        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        while (System.nanoTime() < end) {
-            if (p.getSnapshot().completed >= expected) return;
-            Thread.sleep(10);
-        }
-        throw new AssertionError("Хугацаанд нь " + expected + " ажил дууссангүй");
-    }
-    public static void main(String[] args) throws Exception {
-        // 1: Constructor and workers initially idle.
-        ThreadPool p = new ThreadPool(3, 20);
-        check(p.getSnapshot().workers.size() == 3, "Ажиллагчдын тоо буруу");
-        for (ThreadPool.WorkerView w : p.getSnapshot().workers)
-            check(w.state == ThreadPool.WorkerState.IDLE, "Ажиллагч сул төлөвтэй байх ёстой");
-        p.shutdown(); check(p.awaitTermination(2000), "Ажиллагч урсгалууд зогссонгүй");
-        pass("Сан үүсгэх, сул төлөв");
-
-        // 2: Concurrent task execution: all workers enter run before release.
-        p = new ThreadPool(3, 10);
-        CountDownLatch entered = new CountDownLatch(3);
-        CountDownLatch release = new CountDownLatch(1);
-        AtomicInteger executed = new AtomicInteger();
-        for (int i = 0; i < 3; i++) p.add(() -> {
-            entered.countDown();
-            try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
-            executed.incrementAndGet();
-        });
-        check(entered.await(2, TimeUnit.SECONDS), "Гурван ажиллагч зэрэг ажилласангүй");
-        check(p.getSnapshot().running == 3, "Ажиллаж буй ажлын тоо 3 байх ёстой");
-        release.countDown(); untilDone(p, 3, 2000);
-        check(executed.get() == 3, "Нэг ажил алдагдсан");
-        p.shutdown(); check(p.awaitTermination(2000), "Ажлууд дууссаны дараа зогсоож чадсангүй");
-        pass("Гурван бодит урсгалын зэрэгцээ ажиллагаа");
-
-        // 3: Bounded queue rejection and FIFO dequeue.
-        p = new ThreadPool(1, 1);
-        CountDownLatch started = new CountDownLatch(1);
-        CountDownLatch proceed = new CountDownLatch(1);
-        p.add(() -> { started.countDown(); try { proceed.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } });
-        check(started.await(2, TimeUnit.SECONDS), "Завгүй ажиллагч ажиллаж эхэлсэнгүй");
-        p.add(() -> { });
-        check(p.getSnapshot().queued == 1, "Нэг ажил queue-д хүлээх ёстой");
-        boolean rejected = false;
-        try { p.add(() -> { }); } catch (RejectedExecutionException expected) { rejected = true; }
-        check(rejected, "Дүүрсэн дараалал дараагийн ажлыг татгалзах ёстой");
-        proceed.countDown(); untilDone(p, 2, 2000);
-        p.shutdown(); check(p.awaitTermination(2000), "Дарааллын тестийн ажиллагч зогссонгүй");
-        pass("Дарааллын багтаамж ба илүүдэл ажлыг татгалзах");
-
-        // 4: Exactly once under load, task IDs unique.
-        p = new ThreadPool(5, 2000);
-        final int n = 500;
-        AtomicInteger hit = new AtomicInteger();
-        for (int i = 0; i < n; i++) p.add(hit::incrementAndGet);
-        untilDone(p, n, 10000);
-        check(hit.get() == n, "Ажил алдагдсан эсвэл давхардсан");
-        Set<Integer> ids = new HashSet<>();
-        for (ThreadPool.TaskView t : p.getSnapshot().tasks) check(ids.add(t.id), "Ажлын ID давхардсан");
-        check(p.getSnapshot().queued == 0 && p.getSnapshot().running == 0, "Дуусаагүй ажил үлдсэн");
-        p.shutdown(); check(p.awaitTermination(3000), "Олон ажлын тестийн урсгалууд зогссонгүй");
-        pass("500 ажлыг тус бүр нэг удаа гүйцэтгэх, давтагдаагүй ID");
-
-        // 5: Failed task doesn't kill the worker.
-        p = new ThreadPool(1, 10);
-        AtomicInteger afterError = new AtomicInteger();
-        p.add(() -> { throw new RuntimeException("intentional"); });
-        p.add(afterError::incrementAndGet);
-        untilDone(p, 1, 2000);
-        check(p.getSnapshot().failed == 1 && afterError.get() == 1, "Алдааны дараах ажиллагаа буруу");
-        p.shutdown(); check(p.awaitTermination(2000), "Алдаатай ажлын тест зогссонгүй");
-        pass("Алдааны дараах ажиллагаа");
-
-        // 6: Shutdown interrupts a running task and cancels queued work.
-        p = new ThreadPool(1, 10);
-        CountDownLatch running = new CountDownLatch(1);
-        p.add(() -> { running.countDown(); try { Thread.sleep(10000); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); } });
-        check(running.await(2, TimeUnit.SECONDS), "Удаан ажиллах ажил эхэлсэнгүй");
-        p.add(() -> { throw new AssertionError("Энэ хүлээж буй ажил гүйцэтгэгдэх ёсгүй"); });
-        p.shutdown(); check(p.awaitTermination(2000), "Зогсоох үед ажил тасалдсангүй");
-        check(p.getSnapshot().cancelled == 2, "Ажиллаж болон хүлээж буй ажил цуцлагдах ёстой");
-        check(p.getSnapshot().terminated, "Сан дууссан гэж тайлагнах ёстой");
-        pass("Зогсоох, interrupt, дарааллын ажлыг цуцлах");
-
-        // 7: Invalid arguments and submission after shutdown.
-        boolean invalid = false;
-        try { new ThreadPool(0); } catch (IllegalArgumentException expected) { invalid = true; }
-        check(invalid, "0 ажиллагчтай санг хориглох ёстой");
-        invalid = false;
-        try { new WorkTask(WorkTask.Mode.SLEEP, -1); }
-        catch (IllegalArgumentException expected) { invalid = true; }
-        check(invalid, "Сөрөг хугацааг хориглох ёстой");
-        invalid = false;
-        try { p.add(() -> { }); } catch (RejectedExecutionException expected) { invalid = true; }
-        check(invalid, "Зогссоны дараа ажил нэмэхийг хориглох ёстой");
-        pass("Буруу оролт, зогссон санд ажил нэмэхийг хориглох");
-
-        System.out.println("БҮХ " + passed + " БҮЛГИЙН ТЕСТ ТЭНЦЛЭЭ");
-    }
+import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;
+public class PoolTests {
+ static void check(boolean b,String s){if(!b)throw new AssertionError(s);} static void pass(String s){System.out.println("PASS "+s);} static void waitFor(java.util.function.BooleanSupplier b)throws Exception{long end=System.nanoTime()+20_000_000_000L;while(!b.getAsBoolean()){if(System.nanoTime()>end)throw new AssertionError("timeout");Thread.sleep(2);}} static void close(ThreadPool p)throws Exception{p.shutdown();check(p.awaitTermination(3000),"termination");} static void reject(Runnable r){try{r.run();throw new AssertionError("expected rejection");}catch(IllegalArgumentException|RejectedExecutionException ok){}}
+ public static void main(String[] args)throws Exception{
+ ThreadPool p=new ThreadPool();check(p.getSnapshot().workers().size()==3&&p.getSnapshot().workers().stream().allMatch(w->w.state()==ThreadPool.WorkerState.IDLE),"idle");close(p);pass("R1 initial idle");
+ ThreadPool q=new ThreadPool(3,30);CountDownLatch gate=new CountDownLatch(1),entered=new CountDownLatch(3);for(int i=0;i<3;i++)q.add(()->{entered.countDown();try{gate.await();}catch(InterruptedException e){throw new CancellationException();}});check(entered.await(2,TimeUnit.SECONDS),"parallel");check(q.getSnapshot().running()==3,"running");gate.countDown();waitFor(()->q.getSnapshot().completed()==3);close(q);pass("R2 three concurrent workers");
+ ThreadPool b=new ThreadPool(1,1);CountDownLatch latch=new CountDownLatch(1);b.add(()->{try{latch.await();}catch(InterruptedException e){throw new CancellationException();}});waitFor(()->b.getSnapshot().running()==1);b.add(()->{});reject(()->b.add(()->{}));close(b);check(b.getSnapshot().cancelled()==2,"cancel");pass("R3 capacity; R6 queued and running cancellation");
+ ThreadPool e=new ThreadPool(4,1000);AtomicIntegerArray hit=new AtomicIntegerArray(500);for(int i=0;i<500;i++){final int k=i;e.add(()->hit.incrementAndGet(k));}waitFor(()->e.getSnapshot().completed()==500);for(int i=0;i<500;i++)check(hit.get(i)==1,"once");close(e);pass("R4 500 exactly once");
+ ThreadPool f=new ThreadPool(1,10);f.add(new WorkTask(WorkTask.Mode.FAIL,100));f.add(new WorkTask(WorkTask.Mode.SLEEP,100));waitFor(()->f.getSnapshot().completed()==1&&f.getSnapshot().failed()==1);close(f);pass("R5 failure isolation");
+ reject(()->new ThreadPool(0));reject(()->new ThreadPool(33));reject(()->new ThreadPool(1,1001));reject(()->new WorkTask(null,100));reject(()->new WorkTask(WorkTask.Mode.SLEEP,99));reject(()->f.add(()->{}));reject(()->f.add(null));ThreadPool max=new ThreadPool(32,1000);close(max);pass("R7/P6 limits and stopped submission");
+ ThreadPool fifo=new ThreadPool(1,100);List<Integer> order=Collections.synchronizedList(new ArrayList<>());for(int i=0;i<30;i++){int k=i;fifo.add(()->order.add(k));}waitFor(()->fifo.getSnapshot().completed()==30);for(int i=0;i<30;i++)check(order.get(i)==i,"fifo");close(fifo);pass("P9 FIFO 30");
+ ThreadPool m=new ThreadPool(2,100);AtomicInteger accepted=new AtomicInteger(),rejected=new AtomicInteger();List<Thread> producers=new ArrayList<>();for(int i=0;i<8;i++){Thread t=new Thread(()->{for(int j=0;j<200;j++)try{m.add(()->{});accepted.incrementAndGet();}catch(RejectedExecutionException x){rejected.incrementAndGet();}});producers.add(t);t.start();}for(Thread t:producers)t.join();waitFor(()->m.getSnapshot().completed()==accepted.get());check(accepted.get()+rejected.get()==1600,"count");close(m);pass("P9 8 producers: accepted="+accepted+" rejected="+rejected);
+ for(int i=0;i<200;i++){ThreadPool r=new ThreadPool(8);close(r);}check(Thread.getAllStackTraces().keySet().stream().noneMatch(t->t.getName().startsWith("ThreadPool-Worker-")),"leak");pass("P9 200 create/stop cycles, no live workers");
+ ThreadPool h=new ThreadPool(4,1000);for(int i=0;i<3000;i++){while(true){try{h.add(()->{});break;}catch(RejectedExecutionException x){Thread.sleep(1);}}}waitFor(()->h.getSnapshot().completed()==3000);var s=h.getSnapshot();check(s.tasks().size()==3000&&s.events().size()==4000&&s.tasks().get(0).startMillis()>=0&&s.tasks().get(0).finishMillis()>=0,"history");check(s.submitted()==s.queued()+s.running()+s.completed()+s.failed()+s.cancelled(),"invariant");close(h);long frozen=h.getSnapshot().elapsedMillis();Thread.sleep(30);check(h.getSnapshot().elapsedMillis()==frozen,"freeze");pass("P4/R8 3000 tasks, 4000 recent events, full history, frozen clock");
+ ThreadPool c=new ThreadPool(1);CountDownLatch started=new CountDownLatch(1);c.add(()->{started.countDown();long end=System.nanoTime()+150_000_000;while(System.nanoTime()<end)Thread.onSpinWait();});started.await();close(c);check(c.getSnapshot().completed()==1,"normal return");pass("P7 normal return during shutdown remains COMPLETED");
+ ThreadPool race=new ThreadPool(2,100);Thread producer=new Thread(()->{for(int i=0;i<1000;i++)try{race.add(()->{});}catch(RejectedExecutionException ignored){}});producer.start();close(race);producer.join();var z=race.getSnapshot();check(z.submitted()==z.completed()+z.failed()+z.cancelled(),"race invariant");pass("P9 submit/shutdown race");
+ for(int w=1;w<=3;w++){ThreadPool t=new ThreadPool(w,30);long start=System.nanoTime();for(int i=0;i<6;i++)t.add(new WorkTask(WorkTask.Mode.SLEEP,2000));waitFor(()->t.getSnapshot().completed()==6);System.out.printf(Locale.US,"BENCH workers=%d seconds=%.3f%n",w,(System.nanoTime()-start)/1e9);close(t);}System.out.println("ALL CORE CHECKS PASSED");
+ }
 }

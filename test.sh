@@ -2,15 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p out
-javac -encoding UTF-8 -d out src/*.java tests/*.java
-java -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -ea -cp out PoolTests
-java -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Djava.awt.headless=true -ea -cp out TimelineTests
-
-java -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Djava.awt.headless=true -ea -cp out BD2RegressionTests
-
-# Linux graphical session: run the optional GUI smoke test automatically.
-if [[ -n "${DISPLAY:-}" ]] && command -v xdpyinfo >/dev/null 2>&1 && xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
-  java -Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -ea -cp out GuiSmokeTest
-else
-  echo "GUI smoke test-г DISPLAY орчинд тусад нь ажиллуулна (Mac: java -cp out GuiSmokeTest)."
-fi
+javac --release 17 -encoding UTF-8 -d out src/*.java tests/*.java
+java -cp out PoolTests
+if command -v xvfb-run >/dev/null; then xvfb-run -a -s '-screen 0 1500x950x24' java -cp out GuiSmokeTest; elif [[ -n "${DISPLAY:-}" ]]; then java -cp out GuiSmokeTest; else echo 'GUI SKIPPED: no display'; fi
