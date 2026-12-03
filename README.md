@@ -1,4 +1,4 @@
-# Designing a Thread Pool — V-1-9
+# Designing a Thread Pool (V-1-9)
 
 Үйлдлийн систем (F.CSM302) — Бие даалт 2.
 
