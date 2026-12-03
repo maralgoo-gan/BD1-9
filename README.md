@@ -11,16 +11,6 @@ Java Swing ашиглан Thread Pool-ийн ажиллагч, FIFO дараал
 - UI-г 100 мс тутам шинэчилж, нэмэлт FIFO, producer, shutdown, reset тест хийсэн.
 - Тайлан, Manual, README-г шинэчилсэн.
 
-## Ажиллуулах
-
-JDK 17+ шаардлагатай. Нэмэлт сан хэрэггүй.
-
-```bash
-git clone https://github.com/maralgoo-gan/BD1-9.git
-cd BD1-9
-bash run.sh
-```
-
 
 ## Турших
 
@@ -41,6 +31,4 @@ bash test.sh
 - [Poster](docs/V-1-9_Poster.pdf)
 - [Тестийн гаралт](docs/test-results.txt)
 
-## Тэмдэглэл
 
-БД1-ийн баримт ба peer review-д тулгуурласан тусдаа БД2 хувилбар. Эх репог бүрэн татаж чадаагүй тул нэгтгэхээс өмнө diff шалгана. Код, тест, баримтад ChatGPT ашигласан. Төлөвлөсөн release: `v2.0.0` (remote release баталгаажаагүй).
